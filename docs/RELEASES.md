@@ -2,6 +2,10 @@
 
 HAES Core uses semantic versions and the existing deterministic ZIP builder. Source, router and marketplace package versions must match. Published tags and assets are immutable. npm and marketplace publication are separate external release actions and require explicit authorization.
 
+## 1.6.1 (local candidate)
+
+HAES reconciles the Git worktree inventory at task closure, including checkouts created outside the router. A missing baseline or a failed inventory leaves closure unverified. The standalone worktree baseline and status commands support the same check across sessions. Discovery never authorizes removal.
+
 ## 1.6.0
 
 HAES Managed can use one explicit Codex request to initialize or update multiple repositories in scope. Each repository write verifies its own reviewed plan against the current checkout and binds the operation to observed user-message evidence. Creating a knowledge index and other repository maintenance retain their explicit approval workflows.

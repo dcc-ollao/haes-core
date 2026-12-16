@@ -132,6 +132,66 @@ export function listGitWorktrees(repoRoot: string, runner: GitCommandRunner = ru
   return out;
 }
 
+// Observation only. A registration appearing during a task does not prove who created it.
+export type WorktreeBaseline = { repository: string; checkouts: string[] };
+type Lease = { id: string; path: string; cleanup: string; directoryIdentity?: string };
+const fingerprint = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+const inventoryKey = (p: string) => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+function inventoryIdentity(directory: string) {
+  try {
+    const stat = lstatSync(directory, { bigint: true });
+    return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw error;
+  }
+}
+
+function inventory(root: string, runner: GitCommandRunner) {
+  const repo = canon(root);
+  const locations = runner(repo, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'])
+    .toString('utf8').replace(/\r?\n$/, '').split(/\r?\n/);
+  const [top, common] = locations;
+  if (!top || !common || locations.length !== 2 || !samePath(canon(top), repo)) throw new Error('WORKTREE_EXACT_ROOT_REQUIRED');
+  const admin = canon(common);
+  const repository = fingerprint(inventoryKey(repo), inventoryIdentity(repo), inventoryKey(admin), inventoryIdentity(admin));
+  const entries = listGitWorktrees(repo, runner);
+  if (!entries.some(entry => samePath(path.resolve(entry.path), repo)) ||
+      entries.some(entry => !path.isAbsolute(entry.path) || entry.path.includes('\uFFFD'))) throw new Error('WORKTREE_INVENTORY_INVALID');
+  // Git lists the primary checkout (possibly bare) first. Never treat it or the task root as an addition.
+  const linked = entries.slice(1).filter(entry => !samePath(path.resolve(entry.path), repo)).map(entry => {
+    const key = inventoryKey(entry.path);
+    const identity = inventoryIdentity(entry.path);
+    return { entry, key, identity, token: fingerprint(key, identity) };
+  });
+  return { repository, linked };
+}
+
+export function captureWorktreeBaseline(root: string, runner: GitCommandRunner = runGit): WorktreeBaseline {
+  const { repository, linked } = inventory(root, runner);
+  return { repository, checkouts: linked.map(item => item.token) };
+}
+
+export function reconcileWorktrees(root: string | undefined, baseline: WorktreeBaseline | undefined,
+  leases: Lease[] = [], runner: GitCommandRunner = runGit) {
+  const active = leases.filter(lease => lease.cleanup !== 'removed');
+  const pendingManaged = active.map(({ id, path, cleanup }) => ({ id, path, cleanup }));
+  const unmanaged: Pick<GitWorktreeListEntry, 'path' | 'branch' | 'locked' | 'prunable'>[] = [];
+  const report = (state: 'unknown' | 'pending' | 'clean', reason: string) => ({ state, reason, unmanaged, pendingManaged });
+  if (!root) return report('unknown', 'inventory_unavailable');
+  try {
+    const { repository, linked } = inventory(root, runner);
+    if (baseline && baseline.repository !== repository) return report('unknown', 'repository_changed');
+    const prior = new Set(baseline?.checkouts);
+    for (const { entry, key, identity, token } of linked) {
+      if (prior.has(token) || active.some(lease => inventoryKey(lease.path) === key && lease.directoryIdentity === identity)) continue;
+      unmanaged.push({ path: path.resolve(entry.path), branch: entry.branch, locked: entry.locked, prunable: entry.prunable });
+    }
+    if (!baseline) return report('unknown', 'baseline_unavailable');
+    return unmanaged.length || pendingManaged.length ? report('pending', 'worktrees_retained') : report('clean', 'no_pending_worktrees');
+  } catch { return report('unknown', 'inventory_unavailable'); }
+}
+
 /** Collect Git-only evidence. `trustedRef` must be supplied by a caller that has independently verified it. */
 export function inspectGitWorktree(repoRoot: string, worktreePath: string, options: { trustedRef?: string; runner?: GitCommandRunner } = {}): GitWorktreeSnapshot {
   const runner = options.runner ?? runGit;

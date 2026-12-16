@@ -177,6 +177,92 @@ class CliTests(unittest.TestCase):
         self.assertTrue((self.codex / "agents" / "engineering_lead.toml").is_file())
         self.assertTrue((self.claude / ".claude" / "agents" / "haes-lead.md").is_file())
 
+    def test_patch_update_preserves_the_verified_catalog_without_rediscovery(self):
+        keep = "--keep-codex-catalog"
+        self.cli("setup", "--runtime", "codex", keep, want=2)
+        self.cli("update", keep, "--discover", want=2)
+        self.cli("setup", "--runtime", "codex", "--mode", "managed", "--yes", *LEAD)
+        catalog = next(self.state_home.glob("scopes/*/codex-catalog.json"))
+        before = catalog.read_bytes()
+        from haes_cli import codex
+        import install
+
+        scope = Scope(self.state_home, self.codex, self.claude, None)
+        preferences = json.loads(scope.config.read_bytes())
+        package = install.read_manifest()
+        render = codex.render
+
+        def changed_defaults(**kwargs):
+            desired, full = render(**kwargs)
+            candidate = json.loads(desired[catalog])
+            candidate["runtime"]["maxConcurrentAgents"] += 1
+            desired[catalog] = config.json_bytes(candidate)
+            return desired, full
+
+        with patch.object(codex, "render", side_effect=changed_defaults):
+            plan, _ = scope.install_plan(preferences, ["codex"], [], package, mode="managed")
+            self.assertNotEqual(plan[catalog][1], before)
+            kept, _ = scope.install_plan(preferences, ["codex"], [], package, mode="managed", keep_codex_catalog=True)
+            self.assertEqual(kept[catalog], (before, before))
+        self.cli("update", "--runtime", "codex", keep, "--yes")
+        self.assertEqual(catalog.read_bytes(), before)
+        saved = scope.config.read_bytes()
+        preferences["bindings"]["codex"]["lead"]["model"] = "different-lead-model"
+        scope.config.write_bytes(config.json_bytes(preferences))
+        self.cli("update", "--runtime", "codex", keep, "--yes", want=1)
+        self.assertEqual(catalog.read_bytes(), before)
+        self.assertEqual(scope.config.read_bytes(), config.json_bytes(preferences))
+        scope.config.write_bytes(saved)
+        catalog.write_bytes(before + b" ")
+        self.cli("update", "--runtime", "codex", keep, "--yes", want=1)
+        self.assertEqual(catalog.read_bytes(), before + b" ")
+
+    def test_worktree_inventory_detects_unregistered_checkouts_across_commands(self):
+        self.cli("setup", "--runtime", "codex", "--yes", *LEAD)
+        repo = self.root / "Git repository"
+        repo.mkdir()
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=HAES", "-c", "user.email=test@example.invalid",
+                            "-c", "commit.gpgsign=false", "-C", str(repo), *map(str, args)],
+                           check=True, capture_output=True, timeout=30)
+
+        git("init")
+        git("commit", "--allow-empty", "-m", "fixture")
+        existing = self.root / "existing"
+        git("worktree", "add", "--detach", existing, "HEAD")
+        for mode in ("native", "managed"):
+            with self.subTest(mode=mode):
+                if mode == "managed":
+                    self.cli("config", "--mode", mode, "--yes")
+                baseline = self.root / (mode + " inventory.json")
+                options = ("--root", repo, "--baseline", baseline)
+
+                def status(want):
+                    result = self.cli("worktree", "status", *options, want=want)
+                    return json.loads(result.stdout)["worktreeClosure"]
+
+                self.assertEqual(status(1)["state"], "unknown")
+                self.cli("worktree", "baseline", *options, "--dry-run", want=2)
+                self.assertFalse(baseline.exists())
+                self.cli("worktree", "baseline", *options)
+                late = self.root / ("new " + mode)
+                git("worktree", "add", "--detach", late, "HEAD")
+                self.cli("worktree", "baseline", *options, want=2)
+                self.cli("worktree", "status", *options, "--inactive", want=2)
+                pending = status(1)
+                self.assertEqual(pending["state"], "pending")
+                self.assertEqual([Path(row["path"]).resolve() for row in pending["unmanaged"]], [late.resolve()])
+                self.assertTrue((late / ".git").is_file())
+                git("worktree", "remove", late)
+                self.assertEqual(status(0)["state"], "clean")
+                self.assertTrue((existing / ".git").is_file())
+                baseline.write_text("{}", encoding="utf-8")
+                self.assertEqual(status(1)["state"], "unknown")
+        git("worktree", "remove", existing)
+        self.cli("worktree", "baseline", "--root", repo, want=2)
+        self.cli("worktree", "apply", *options, want=2)
+
     def test_switch_modes_keeps_models_evidence_and_supports_rollback(self):
         self.cli("setup", "--runtime", "both", "--yes", *LEAD)
         bindings = self.cli("config", "export").stdout

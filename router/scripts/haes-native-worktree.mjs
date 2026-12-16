@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { inspectGitWorktree, listGitWorktrees, publicationLookupArgs, removeGitWorktreeIfUnchanged, validatePushEndpointUrls } from '../dist/worktree-git.js';
+import { captureWorktreeBaseline, inspectGitWorktree, listGitWorktrees, publicationLookupArgs, reconcileWorktrees, removeGitWorktreeIfUnchanged, validatePushEndpointUrls } from '../dist/worktree-git.js';
 
 const fields = ['repoRoot', 'commonDir', 'gitDir', 'worktreePath', 'fileIdentity', 'head', 'branch', 'registered', 'isMain', 'locked', 'prunable', 'junctionOrSymlink', 'exists', 'statusDigest'];
 function git(cwd, args, credentials = false) {
@@ -23,15 +23,20 @@ const pathKey = (value) => {
 };
 function parse(argv) {
   const [action, ...rest] = argv;
-  if (!['plan', 'apply'].includes(action)) throw new Error('usage');
-  const allowed = new Set(['--root', '--worktree', '--remote', '--ref', '--plan-fingerprint', '--inactive']);
+  const observation = ['baseline', 'status'].includes(action);
+  if (!observation && !['plan', 'apply'].includes(action)) throw new Error('usage');
+  const allowed = new Set(observation ? ['--root', '--baseline'] : ['--root', '--worktree', '--remote', '--ref', '--plan-fingerprint', '--inactive']);
   const o = {};
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i];
-    if (!allowed.has(key) || key in o) throw new Error('arguments');
+    if (!allowed.has(key) || key in o || (key === '--inactive' && o.inactive)) throw new Error('arguments');
     if (key === '--inactive') { o.inactive = true; continue; }
     if (!rest[i + 1] || rest[i + 1].startsWith('--')) throw new Error('arguments');
     o[key] = rest[++i];
+  }
+  if (observation) {
+    if (!o['--root'] || !o['--baseline']) throw new Error('arguments');
+    return { action, root: path.resolve(o['--root']), baseline: path.resolve(o['--baseline']) };
   }
   for (const key of ['--root', '--worktree', '--remote', '--ref']) if (!o[key]) throw new Error('arguments');
   if (action === 'apply' && (!o['--plan-fingerprint'] || !/^[a-f0-9]{64}$/.test(o['--plan-fingerprint']) || !o.inactive)) throw new Error('apply_requires_review_and_inactive');
@@ -72,8 +77,36 @@ function snapshot(root, wt, remote, ref) {
   return { snapshot: verified, published, endpointHash: endpoint.endpointHash, fingerprint };
 }
 
+const checksum = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+function observe({ action, root, baseline }) {
+  if (action === 'baseline') {
+    const parent = realpathSync.native(path.dirname(baseline));
+    const common = git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    for (const location of [common, ...listGitWorktrees(root).map(entry => entry.path)]) {
+      const rel = path.relative(pathKey(location), parent);
+      if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) throw new Error('baseline_inside_repository');
+    }
+    const data = captureWorktreeBaseline(root);
+    writeFileSync(baseline, JSON.stringify({ format: 1, data, digest: checksum(data) }), { flag: 'wx', mode: 0o600 });
+    return { action, outcome: 'recorded', baseline };
+  }
+  let prior;
+  try {
+    const stat = lstatSync(baseline);
+    if (stat.isFile() && stat.size <= 8 * 1024 * 1024) {
+      const { format, data, digest } = JSON.parse(readFileSync(baseline, 'utf8'));
+      const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+      if (format === 1 && hash(data.repository) && Array.isArray(data.checkouts) && data.checkouts.every(hash)
+          && digest === checksum(data)) prior = data;
+    }
+  } catch { /* Missing or interrupted writes cannot prove a clean close. */ }
+  return { action, worktreeClosure: reconcileWorktrees(root, prior) };
+}
+
 export function runNativeWorktree(argv) {
-  const a = parse(argv), state = snapshot(a.root, a.worktree, a.remote, a.ref);
+  const a = parse(argv);
+  if (a.baseline) return observe(a);
+  const state = snapshot(a.root, a.worktree, a.remote, a.ref);
   if (state.retain) return { action: a.action, outcome: 'retained', reason: state.retain };
   if (a.action === 'plan') return { action: 'plan', outcome: 'eligible', worktree: state.snapshot.worktreePath, branch: a.ref, publishedOid: state.published, fingerprint: state.fingerprint };
   if (a.fingerprint !== state.fingerprint) return { action: 'apply', outcome: 'retained', reason: 'plan_fingerprint_mismatch' };
@@ -84,6 +117,10 @@ export function runNativeWorktree(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { console.log(JSON.stringify(runNativeWorktree(process.argv.slice(2)), null, 2)); }
+  try {
+    const result = runNativeWorktree(process.argv.slice(2));
+    console.log(JSON.stringify(result, null, 2));
+    if (result.worktreeClosure && result.worktreeClosure.state !== 'clean') process.exitCode = 1;
+  }
   catch (error) { console.error(JSON.stringify({ error: error.message === 'usage' ? 'usage' : 'invalid_or_unsafe_request' })); process.exitCode = 2; }
 }

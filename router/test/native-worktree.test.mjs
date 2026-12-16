@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runNativeWorktree } from '../scripts/haes-native-worktree.mjs';
@@ -18,6 +18,31 @@ function fixture(t) {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   return { repo, wt, args: ['--root', repo, '--worktree', wt, '--remote', 'origin', '--ref', 'refs/heads/feature'] };
 }
+
+test('offline baseline and status detect new registrations, path reuse and unavailable evidence', (t) => {
+  const { repo, wt } = fixture(t);
+  const base = path.dirname(repo), file = path.join(base, 'initial.json');
+  const args = ['--root', repo, '--baseline', file];
+  const status = () => runNativeWorktree(['status', ...args]).worktreeClosure;
+  assert.equal(status().reason, 'baseline_unavailable');
+  assert.throws(() => runNativeWorktree(['baseline', '--root', repo, '--baseline', path.join(wt, 'invalid')]));
+  assert.equal(runNativeWorktree(['baseline', ...args]).outcome, 'recorded');
+  assert.equal(status().state, 'clean');
+  const extra = path.join(base, 'unpublished');
+  git(repo, 'worktree', 'add', '-b', 'unpublished', extra);
+  assert.throws(() => runNativeWorktree(['baseline', ...args]), { code: 'EEXIST' });
+  assert.equal(status().state, 'pending');
+  assert.deepEqual(status().unmanaged, [{ path: realpathSync.native(extra), branch: 'refs/heads/unpublished', locked: false, prunable: false }]);
+  assert.equal(runNativeWorktree(['status', '--root', wt, '--baseline', file]).worktreeClosure.reason, 'repository_changed');
+  git(repo, 'worktree', 'remove', extra);
+  assert.equal(status().state, 'clean');
+  git(repo, 'worktree', 'remove', wt);
+  git(repo, 'worktree', 'add', '--detach', wt);
+  assert.equal(status().state, 'pending');
+  writeFileSync(file, '{');
+  assert.equal(status().state, 'unknown');
+  assert.ok(existsSync(wt));
+});
 
 test('plans and removes an exact clean linked worktree whose OID is published', (t) => {
   const f = fixture(t), plan = runNativeWorktree(['plan', ...f.args]);

@@ -32,6 +32,8 @@ New setup defaults to Native. The adapter installs shared instructions, role def
 
 The installed helper subset includes the read-only local knowledge graph, reviewed repository knowledge bootstrap and conservative Git worktree plan/apply helper. These tools work as local commands alongside the native session. Knowledge bootstrap requires a reviewed selection and explicit owner approval before writing the repository index. The worktree helper checks exact Git worktree registration, cleanliness, publication and integrated ancestry. Applying cleanup requires the reviewed plan fingerprint and an explicit inactivity assertion. Uncertain cases remain in place. Neither helper creates the Managed task ledger.
 
+Native and Managed share a [Git inventory comparison](SPECIFICATION.md#durable-state-and-publication) in `router/src/worktree-git.ts`. Native uses a caller-held [baseline file](INSTALL.md#safe-git-worktree-cleanup). Managed links a private inventory receipt to the existing task history. Neither mode assigns ownership based on an inventory difference.
+
 ## Managed mode
 
 Managed mode adds the existing task-router and its persistent records where the selected runtime has verified native evidence. Full Managed mode is supported for Codex when configured Lead and required role bindings meet the observed catalog and router policy. The router records supported contract transitions, DAG state, reservations, candidate digests, review and documentation evidence, telemetry and the existing publication-gated worktree lifecycle. Existing Codex Managed history and legacy installation metadata remain connected through migration and rollback.

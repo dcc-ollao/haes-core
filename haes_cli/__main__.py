@@ -56,6 +56,8 @@ def arguments():
     parser.add_argument("--set", action="append", default=[], metavar="RUNTIME.ROLE.FIELD=VALUE")
     parser.add_argument("--file", type=Path, help="Configuration import file. Export writes to stdout.")
     parser.add_argument("--discover", action="store_true", help="Ask the installed Codex App Server for its current model catalog.")
+    parser.add_argument("--keep-codex-catalog", action="store_true",
+                        help="Retain the verified Managed Codex catalog during a patch update.")
     parser.add_argument("--yes", action="store_true", help="Apply the displayed plan without an interactive prompt.")
     parser.add_argument("--dry-run", action="store_true", help="Describe the plan without changing files.")
     parser.add_argument("--json", action="store_true", help="Return structured status or plan output.")
@@ -63,6 +65,7 @@ def arguments():
     parser.add_argument("--selection", type=Path, help="Reviewed knowledge-index selection file for init.")
     parser.add_argument("--plan-fingerprint")
     parser.add_argument("--worktree", type=Path)
+    parser.add_argument("--baseline", type=Path, help="Private Git worktree inventory file outside the checkout.")
     parser.add_argument("--remote")
     parser.add_argument("--ref")
     parser.add_argument("--inactive", action="store_true", help="Confirm that the worktree owner has finished and the checkout is inactive.")
@@ -76,11 +79,21 @@ def arguments():
     parser.add_argument("--version", action="version", version=install.VERSION)
     args = parser.parse_intermixed_args()
     actions = {"config": ("show", "export", "import"), "init": ("plan", "apply", "update"),
-               "graph": GRAPH_ACTIONS, "worktree": ("plan", "apply")}
+               "graph": GRAPH_ACTIONS, "worktree": ("plan", "apply", "baseline", "status")}
     if args.action and args.action not in actions.get(args.command, ()):
         parser.error("Action does not apply to this command.")
     if (args.native_request or args.inspect_native_request or args.personal_project) and args.command != "init":
         parser.error("Native repository request options apply to init.")
+    if args.command == "worktree" and args.action in ("baseline", "status"):
+        if not args.baseline:
+            parser.error("Supply --baseline for this worktree operation.")
+        if any((args.worktree, args.remote, args.ref, args.plan_fingerprint, args.inactive, args.yes, args.dry_run)):
+            parser.error("Inventory commands do not accept cleanup or apply options.")
+    elif args.baseline:
+        parser.error("--baseline applies to worktree baseline or status.")
+    if args.keep_codex_catalog and (args.command != "update" or args.runtime == "claude"
+                                    or args.discover or args.mode or args.profile or args.set):
+        parser.error("--keep-codex-catalog requires a Codex update without reconfiguration or discovery.")
     if args.values and args.command != "graph":
         parser.error("Extra positional values only apply to the knowledge graph.")
     if args.mode and (args.command not in ("setup", "update", "config") or args.action):
@@ -247,6 +260,9 @@ def local_tool(args, scope, installed):
     if args.command == "graph":
         script = installed_script(scope, runtime, "knowledge-graph.mjs")
         command = [node, script, args.action or "validate", *args.values, "--root", str(root)]
+    elif args.action in ("baseline", "status"):
+        script = installed_script(scope, runtime, "haes-native-worktree.mjs")
+        command = [node, script, args.action, "--root", str(root), "--baseline", str(caller_path(args.baseline))]
     else:
         if not (args.worktree and args.remote and args.ref):
             raise ValueError("Supply --worktree, --remote and --ref for the cleanup plan.")
@@ -424,14 +440,15 @@ def run(args):
                 tx.commit(scope.journal, changes, scope.roots)
         return 0
     package = install.read_manifest()
-    preview, state = scope.install_plan(config, selected, models, package, mode=mode, legacy=legacy)
+    update_options = {"mode": mode, "legacy": legacy, "keep_codex_catalog": args.keep_codex_catalog}
+    preview, state = scope.install_plan(config, selected, models, package, **update_options)
     if not confirm(args, preview, state):
         return 0
     with tx.lock(scope.home, scope.roots):
         for path, (before, _) in preview.items():
             if scope.read(path) != before:
                 raise ValueError(f"Changed since plan review: {path}")
-        changes, _ = scope.install_plan(config, selected, models, package, mode=mode, stage=True, legacy=legacy)
+        changes, _ = scope.install_plan(config, selected, models, package, stage=True, **update_options)
         if changes != preview:
             raise ValueError("The installation plan changed after review. Run setup again.")
         tx.commit(scope.journal, changes, scope.roots)

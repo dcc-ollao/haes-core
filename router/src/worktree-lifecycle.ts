@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { inspectGitWorktree, listGitWorktrees, publicationLookupArgs, validatePushEndpointUrls, type GitCommandRunner } from './worktree-git.js';
+import { captureWorktreeBaseline, inspectGitWorktree, listGitWorktrees, publicationLookupArgs, validatePushEndpointUrls, type GitCommandRunner } from './worktree-git.js';
 
 const identity = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/);
 const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -56,6 +56,38 @@ function runGit(cwd:string,args:string[],useInstalledCredentials=false) {
   });
 }
 export const safeGit:GitCommandRunner = (cwd,args)=>runGit(cwd,args);
+// The strict 1.6.0 task format accepts versioned events, but rejects new task fields.
+export const baselineEvent='worktree_baseline_v1';
+const sha256=z.string().regex(/^[a-f0-9]{64}$/);
+const receiptSchema=z.object({
+  format:z.literal(1),nonce:z.string().uuid(),taskId:identity,initialContractHash:sha256,
+  baseline:z.object({repository:sha256,checkouts:z.array(sha256)}).strict(),
+}).strict();
+const receiptDigest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+function receiptPath(dataDir:string,signature:string,create=false) {
+  const directory=join(realpathSync.native(dataDir),'worktree-baselines-v1');
+  if(create)mkdirSync(directory,{recursive:true,mode:0o700});
+  directoryId(directory);
+  return join(directory,sha256.parse(signature)+'.json');
+}
+export function prepareWorktreeReceipt(dataDir:string,taskId:string,initialContractHash:string,root:string) {
+  const bytes=Buffer.from(JSON.stringify({format:1,nonce:randomUUID(),taskId,initialContractHash,
+    baseline:captureWorktreeBaseline(root,safeGit)}));
+  const signature=receiptDigest(bytes);
+  return {signature,save:()=>writeFileSync(receiptPath(dataDir,signature,true),bytes,{flag:'wx',mode:0o600})};
+}
+export function readWorktreeReceipt(dataDir:string,taskId:string,signature:string|undefined) {
+  if(!signature)return;
+  try {
+    const file=receiptPath(dataDir,signature);
+    const stat=lstatSync(file);
+    if(!stat.isFile() || stat.isSymbolicLink() || stat.size>8*1024*1024)return;
+    const bytes=readFileSync(file);
+    if(receiptDigest(bytes)!==signature)return;
+    const receipt=receiptSchema.parse(JSON.parse(bytes.toString('utf8')));
+    if(receipt.taskId===taskId)return receipt.baseline;
+  } catch { /* Absent or unverifiable evidence is never an empty inventory. */ }
+}
 const gitText = (cwd:string,args:string[])=>safeGit(cwd,args).toString('utf8').trim();
 const stripWinPrefix = (path:string)=>path.replace(/^\\\\\?\\/,'');
 const pathKey = (path:string)=>process.platform==='win32'?resolve(stripWinPrefix(path)).toLowerCase():resolve(path);

@@ -75,7 +75,24 @@ haes init apply --root PATH_TO_REPOSITORY --selection SELECTION_JSON --yes
 
 Native mode uses the shared graph and bootstrap tools without router registration. Managed Codex mode supports repository adoption using an explicit Codex request and a reviewed fingerprint for each repository, or the operation-specific approval path. Existing adoption receipts and artifacts remain intact across a mode switch. See [repository adoption](ADOPTION.md#explicit-codex-requests) for request-based initialization and updates.
 
+For a Managed Codex patch update within the same major and minor version, use
+`haes update --runtime codex --keep-codex-catalog --dry-run --json` to retain the
+recorded model list and concurrency limits. Use the same option when applying the
+reviewed plan. This requires an unchanged catalog and preferences. It cannot be
+combined with discovery, profile overrides or mode changes.
+
 ## Safe Git worktree cleanup
+
+For standalone use, record the initial inventory before creating temporary checkouts. Use a new file in a private directory outside your projects for each task and repository. Keep that file through interruptions. Use the same checkout root and file to check status at handoff, on resumption, after cleanup and before finishing, including tasks without a push.
+
+```text
+haes worktree baseline --root PATH_TO_REPOSITORY --baseline PRIVATE_PATH_TO_TASK_FILE
+haes worktree status --root PATH_TO_REPOSITORY --baseline PRIVATE_PATH_TO_TASK_FILE
+```
+
+The local baseline stores fingerprints and refuses to overwrite an existing file. These commands need no remote or router. Status exits 0 for a clean comparison and 1 for pending or unknown evidence. Invalid helper arguments or a failed baseline write exit 2. A new registration could belong to another session. Check ownership separately and report any retained paths, reason and next step. Delete the task file after a verified clean close.
+
+In full Managed mode use [task-specific router status and cleanup](SPECIFICATION.md#durable-state-and-publication). For the local router script, `node scripts/haes-worktrees.mjs status TASK` defaults to the global Codex `task-router/data-haes-v2` ledger with legacy migration. For scoped installations use the router's configured `TASK_ROUTER_DATA_DIR`, `TASK_ROUTER_CATALOG_PATH`, `TASK_ROUTER_CODEX_HOME` and `TASK_ROUTER_WORKTREE_ROOT`. Check the JSON before treating the operation as finished. Pending and unknown closure return exit code 1.
 
 The CLI can inspect a worktree and prepare a removal plan when its branch publication is verifiable. Native cleanup requires a fully qualified destination ref and an operator confirmation that the checkout is inactive.
 

@@ -279,7 +279,8 @@ class Scope:
             if state.get("root") and shares_runtime and set(runtimes).intersection(state["runtimes"]):
                 raise ValueError("A selected runtime has a repository installation. Uninstall that scope before adding its global integration.")
 
-    def install_plan(self, config, runtimes, models, package, *, mode, stage=False, legacy=None):
+    def install_plan(self, config, runtimes, models, package, *, mode, stage=False, legacy=None,
+                     keep_codex_catalog=False):
         prior = self.state_record()
         managed = mode == "managed"
         self.ensure_scope_ownership(runtimes)
@@ -334,6 +335,28 @@ class Scope:
                                                roles=config["bindings"]["codex"], models=models, overlay=overlay,
                                                read=baseline, assets=assets, preserve_nesting=bool(previous),
                                                previously_managed={*legacy_origins, *map(Path, old_resources)}, mode=mode)
+        if keep_codex_catalog:
+            # A patch-only upgrade can otherwise replace discovered models and local capacity with defaults.
+            catalog = self.state / "codex-catalog.json"
+            managed_catalog = old_resources.get(str(catalog))
+            if (not managed or catalog not in desired or not managed_catalog
+                    or prior.get("mode") != "managed"
+                    or prior["version"].split(".")[:2] != install.VERSION.split(".")[:2]
+                    or prior.get("codexMode") != ("full" if codex_full else "reduced")
+                    or read(self.config) != json_bytes(config)):
+                raise ValueError("Keeping the catalog requires an existing Managed Codex patch update with unchanged preferences.")
+            verified = tx.unpack(managed_catalog["after"])
+            if not verified or read(catalog) != verified:
+                raise ValueError("The managed Codex catalog changed. Review it before updating.")
+            # Profile settings are shared between scopes. Bind this scope to its installed policy and agents.
+            if load_json(verified).get("haesRolePolicy") != load_json(desired[catalog]).get("haesRolePolicy"):
+                raise ValueError("The active routing policy differs from the requested bindings.")
+            agents = (self.root / ".codex" if self.root else self.codex_home) / "agents"
+            for name in codex.NAMES.values():
+                agent = agents / (name + ".toml")
+                if (agent in desired or str(agent) in old_resources) and read(agent) != desired.get(agent):
+                    raise ValueError("Keeping the catalog requires unchanged Codex agents.")
+            desired[catalog] = verified
         if "claude" in runtimes:
             new_claude = claude.render(home=self.claude_home, root=self.root, runtime=runtime, state=self.state,
                                        roles=config["bindings"]["claude"], read=baseline, mode=mode)

@@ -23,9 +23,10 @@ import { analyzePlan } from './dag.js';
 import { reservationSchema, telemetrySchema, workUnitSchema } from './lifecycle-schema.js';
 import { reserveCapacity, markSpawnAttempt, registerNative, heartbeatReservation, reconcileReservation, cancelUnspawned } from './lifecycle.js';
 import { observeNativeClose, observedNativeThread } from './native-evidence.js';
-import { inspectGitWorktree, listGitWorktrees, removeGitWorktreeIfUnchanged } from './worktree-git.js';
+import { inspectGitWorktree, listGitWorktrees, reconcileWorktrees, removeGitWorktreeIfUnchanged } from './worktree-git.js';
 import {
   assertPublicationEndpoint, checkOsOpenFiles, createManagedCheckout, directChild, directoryId, eligiblePrune,
+  baselineEvent, prepareWorktreeReceipt, readWorktreeReceipt,
   managedWorktreeSchema, missingPath, nativeId, observeWorktreeActivity, removeScratchArea, repoIdentity, retainIntegration, safeGit, verifyPublication,
   type Activity, type ManagedWorktree, type Publication, type WorktreeClassification,
 } from './worktree-lifecycle.js';
@@ -82,6 +83,8 @@ export const databaseSchema=z.object({tasks:z.record(z.string(),taskSchema),rese
 });
 type DB=z.infer<typeof databaseSchema>;
 type Task=DB['tasks'][string];
+const closureActions=new Set(['record_delivery','record_review','request_human_review','record_human_decision',
+  'record_natural_human_decision','reconcile_reservation','release_agent']);
 export class RouterError extends Error {constructor(public code:string, message=code){super(message);this.name='RouterError';}}
 const requireState=(t:Task,...allowed:Task['state'][])=>{if(!allowed.includes(t.state))throw new RouterError('INVALID_STATE',`Requires ${allowed.join(' or ')}; current state ${t.state}.`);};
 const getTask=(db:DB,id:string)=>{const t=db.tasks[id];if(!t)throw new RouterError('TASK_NOT_FOUND');return t;};
@@ -160,7 +163,7 @@ function documentationProblems(delivery:DocumentationGate|undefined,review:Docum
 }
 export class RouterEngine {
   readonly store:JsonStore<DB>;
-  constructor(dataDir:string, readonly catalog:Catalog, readonly decisionConfig:DecisionConfig, readonly transport:typeof fetch=fetch, private readonly options:RouterOptions={}) {
+  constructor(private readonly dataDir:string, readonly catalog:Catalog, readonly decisionConfig:DecisionConfig, readonly transport:typeof fetch=fetch, private readonly options:RouterOptions={}) {
     this.store=new JsonStore(dataDir,v=>databaseSchema.parse(v),()=>({tasks:{}}),options.previousDataDir);
   }
   private async verifyAdoptionBaseline(digest:string, pinned?:AdoptionBaseline):Promise<AdoptionBaseline> {
@@ -185,7 +188,12 @@ export class RouterEngine {
       const current=await this.store.read();
       const reservations=current.data.reservations??[];
       const capacity={limit:this.catalog.runtime.maxConcurrentAgents,legacyUnknown:legacyActive(current.data).length,held:reservations.filter(r=>r.phase!=='released').length};
-      return {ok:true,revision:current.revision,capacity,...(a.taskId?{task:getTask(current.data,a.taskId),reservations:reservations.filter(r=>r.taskId===a.taskId)}:{tasks:Object.values(current.data.tasks).map(t=>({taskId:t.id,state:t.state,failures:t.failures,blockerSignature:digest(t.blockers)}))}),limitations};
+      if(a.taskId) {
+        const task=getTask(current.data,a.taskId);
+        return {ok:true,revision:current.revision,capacity,task,reservations:reservations.filter(r=>r.taskId===a.taskId),
+          ...(task.contract?.haes?{worktreeClosure:this.worktreeClosure(task)}:{}),...this.previousWorktreeClosure(current.data,task),limitations};
+      }
+      return {ok:true,revision:current.revision,capacity,tasks:Object.values(current.data.tasks).map(t=>({taskId:t.id,state:t.state,failures:t.failures,blockerSignature:digest(t.blockers)})),limitations};
     }
     if(name==='inspect_plan') {
       const current=await this.store.read();
@@ -325,14 +333,31 @@ export class RouterEngine {
       }
     }
     let result:any;
+    let saveReceipt:(()=>void)|undefined;
+    const draft=(task:Task,contract:Contract)=>{
+      const initial=contract.haes && !task.contract?.haes && !task.events.some(e=>e.action===baselineEvent);
+      this.setDraft(task,contract);
+      if(initial && contract.haes) {
+        let signature:string;
+        try {
+          const receipt=prepareWorktreeReceipt(this.dataDir,task.id,digest(contract),contract.haes.worktree);
+          signature=receipt.signature;
+          saveReceipt=receipt.save;
+        } catch {
+          // Keep a reference without a receipt. A failed attempt must never look like a pre-inventory task.
+          signature=digest({unavailable:randomUUID(),taskId:task.id,contractHash:digest(contract)});
+        }
+        task.events.push({at:new Date().toISOString(),action:baselineEvent,state:task.state,signature});
+      }
+    };
     const committed=await this.store.transact(expected,db=>{
       if(name==='create_task') {
         if(db.tasks[a.taskId])throw new RouterError('TASK_EXISTS');
         if(Object.keys(db.tasks).length>=500)throw new RouterError('TASK_LIMIT');
         const contract=a.contract?contractSchema.parse(a.contract):undefined;
         if(a.previousTaskId) {const prior=getTask(db,a.previousTaskId);if(!prior.contract || !contract || contract.version<=prior.contract.version)throw new RouterError('NEW_VERSION_REQUIRED');if(!['TECHNICALLY_ACCEPTED','HUMAN_ACCEPTED','HUMAN_REJECTED'].includes(prior.state)){prior.state=prior.approval?'BLOCKED':'CLARIFYING';prior.blockers=[`Superseded by task ${a.taskId}; implementation paused pending new scope approval.`];}event(prior,'superseded');}
-        const t:Task={id:a.taskId,...(a.previousTaskId?{previousTaskId:a.previousTaskId}:{}),...(this.options.requireHaes?{haesRequired:true}:{}),state:'DRAFT',...(contract?{contract}:{}),executionReleased:false,specialists:[],deliveries:[],reviews:[],failures:0,failureLimit:a.failureLimit??3,blockers:[],events:[]};
-        if(contract)this.setDraft(t,contract); db.tasks[t.id]=t;event(t,name);result=this.view(t);return db;
+        const t:Task={id:a.taskId,...(a.previousTaskId?{previousTaskId:a.previousTaskId}:{}),...(this.options.requireHaes?{haesRequired:true}:{}),state:'DRAFT',executionReleased:false,specialists:[],deliveries:[],reviews:[],failures:0,failureLimit:a.failureLimit??3,blockers:[],events:[]};
+        if(contract)draft(t,contract); db.tasks[t.id]=t;event(t,name);result=this.view(t);return db;
       }
       const t=getTask(db,a.taskId);
       if(t.classification?.source==='pending_decisions' && name!=='classify_task')throw new RouterError('CLASSIFICATION_PENDING');
@@ -357,7 +382,7 @@ export class RouterEngine {
         case 'submit_contract': {
           requireState(t,'DRAFT','CLARIFYING','AWAITING_SCOPE_APPROVAL');
           if(t.approval)throw new RouterError('IMMUTABLE_CONTRACT');
-          this.setDraft(t,contractSchema.parse(a.contract));break;
+          draft(t,contractSchema.parse(a.contract));break;
         }
         case 'clarify': {
           requireState(t,'DRAFT','CLARIFYING','AWAITING_SCOPE_APPROVAL');
@@ -562,7 +587,12 @@ export class RouterEngine {
       }
       event(t,name);this.telemetry(t,name);result={...this.view(t),...result};return db;
     });
-    return {ok:true,revision:committed.revision,...result,limitations};
+    // Publish only after transaction success. Interrupted or concurrent reads see unknown until the receipt verifies.
+    try {saveReceipt?.();} catch { /* The task remains usable without a cleanup certificate. */ }
+    const task=getTask(committed.data,a.taskId);
+    if(task.contract?.haes && (closureActions.has(name) || task.state==='BLOCKED'))result.worktreeClosure=this.worktreeClosure(task);
+    return {ok:true,revision:committed.revision,...result,
+      ...(name==='create_task' || result.worktreeClosure?this.previousWorktreeClosure(committed.data,task):{}),limitations};
   }
   private setDraft(t:Task,c:Contract) {
     if(t.haesRequired && !c.haes)throw new RouterError('HAES_SCOPE_REQUIRED');
@@ -580,11 +610,31 @@ export class RouterEngine {
     return recommend(contract,this.catalog,hints,predicates,t.execution);
   }
   private validateExecution(e:z.infer<typeof executionSchema>) {if(!withinRoutingLimit(e,this.catalog) || !available(this.catalog,e.model,e.effort))throw new RouterError('MODEL_UNAVAILABLE');}
+  private worktreeClosure(task:Task) {
+    const reference=task.events.find(e=>e.action===baselineEvent);
+    const baseline=readWorktreeReceipt(this.dataDir,task.id,reference?.signature);
+    return reconcileWorktrees(task.contract?.haes?.worktree,baseline,task.worktrees,safeGit);
+  }
+  private previousWorktreeClosure(db:DB,task:Task) {
+    const reports:Array<{taskId:string}&ReturnType<typeof reconcileWorktrees>>=[];
+    let id=task.previousTaskId;
+    // Bound historical Git reads. A continuation is an explicit unresolved check.
+    for(let i=0;id && i<4;i++) {
+      const previous:Task|undefined=db.tasks[id];
+      if(!previous)break;
+      if(previous.contract?.haes)reports.push({taskId:id,...this.worktreeClosure(previous)});
+      id=previous.previousTaskId;
+    }
+    return {...(reports.length?{previousTaskWorktreeClosure:reports[0]}:{}),
+      ...(reports.length>1?{earlierTaskWorktreeClosures:reports.slice(1)}:{}),
+      ...(id?{uncheckedPreviousTaskId:id}:{})};
+  }
   private async worktreeCall(name:string,a:any) {
     const now=()=>new Date().toISOString();
     const current=await this.store.read();
     const t=getTask(current.data,a.taskId);
-    if(name==='worktree_status')return {ok:true,revision:current.revision,worktrees:t.worktrees??[]};
+    if(name==='worktree_status')return {ok:true,revision:current.revision,worktrees:t.worktrees??[],
+      worktreeClosure:this.worktreeClosure(t),...this.previousWorktreeClosure(current.data,t)};
     const c=approved(t);
     if(!c.haes || !this.options.codexHome)throw new RouterError('WORKTREE_MANAGEMENT_UNAVAILABLE');
     const root=this.options.worktreeRoot??(process.platform==='win32' && existsSync('D:/')
@@ -630,9 +680,20 @@ export class RouterEngine {
       return {ok:true,revision:sealed.revision,worktree:readRecord(getTask(sealed.data,a.taskId))};
     }
     const records=t.worktrees??[];
-    if(!records.length)return {ok:true,worktrees:[]};
-    const repo=repoIdentity(c.haes.worktree);
-    if(records.some(record=>record.commonDir!==repo.commonDir))throw new RouterError('WORKTREE_REPOSITORY_CHANGED');
+    const history=this.previousWorktreeClosure(current.data,t);
+    if(!records.length)return {ok:true,worktrees:[],worktreeClosure:this.worktreeClosure(t),...history};
+    // Refuse to contact a remote or act on a checkout through a missing or substituted repository.
+    const observed=this.worktreeClosure(t);
+    const unavailable=(reason:string)=>{
+      if(a.mode==='apply')throw new RouterError(reason==='repository_changed'?'WORKTREE_REPOSITORY_CHANGED':'WORKTREE_INVENTORY_UNAVAILABLE');
+      return {ok:true,...history,worktreeClosure:{...observed,state:'unknown',reason},
+        worktrees:records.map(({id,path,cleanup})=>({id,path,cleanup,classification:'UNKNOWN',reason}))};
+    };
+    if(observed.state==='unknown' && (observed.reason!=='baseline_unavailable' || t.events.some(e=>e.action===baselineEvent)))return unavailable(observed.reason);
+    let repo:ReturnType<typeof repoIdentity>;
+    try {repo=repoIdentity(c.haes.worktree);}
+    catch {return unavailable('inventory_unavailable');}
+    if(records.some(record=>record.commonDir!==repo.commonDir || record.repoRoot!==repo.repoRoot))return unavailable('repository_changed');
     if(a.mode==='apply' && !a.publication && records.some(record=>record.cleanup==='sealed') && !records.some(record=>record.publication))throw new RouterError('WORKTREE_PUBLICATION_REQUIRED');
     const proofs=new Map<string,Publication>();
     const outcome=[];
@@ -702,7 +763,10 @@ export class RouterEngine {
         ...(live.cleanup!=='removed'?{classification:'UNKNOWN',reason:'cleanup_pending_recheck'}:{})});
     }
     // Candidate snapshots contain file paths and status internals; return only compact decision facts.
-    return {ok:true,worktrees:outcome.map(({snapshot:_snapshot,...result}:any)=>result)};
+    const committed=(await this.store.read()).data;
+    const latest=getTask(committed,a.taskId);
+    return {ok:true,...this.previousWorktreeClosure(committed,latest),
+      worktrees:outcome.map(({snapshot:_snapshot,...result}:any)=>result),worktreeClosure:this.worktreeClosure(latest)};
   }
   private checkManagedWorktree(record:ManagedWorktree,root:string,proof:Publication|undefined):{
     classification:WorktreeClassification;reason:string;snapshot?:ReturnType<typeof inspectGitWorktree>;

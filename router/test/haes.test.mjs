@@ -270,6 +270,8 @@ test('approval rejects missing, corrupted, or redirected local receipt files',as
 
 test('delivery files, validation and two independent acceptance decisions bind to one exact candidate',async t=>{
   const f=await start(t);
+  const extra=join(dirname(f.worktree),'parallel');
+  f.git('worktree','add','-q','--detach',extra);
   await writeFile(f.feature,'export const result = 4;\n');
   await writeFile(join(f.worktree,'second.txt'),'in scope fixture');
   await assert.rejects(deliver(f.engine),hasCode('CANDIDATE_OMITTED_FILES'));
@@ -278,12 +280,15 @@ test('delivery files, validation and two independent acceptance decisions bind t
   await assert.rejects(call(f.engine,'record_review',{review:asPrimary(d,[{...primaryCheck(d),candidateDigest:'b'.repeat(64)}])}),hasCode('CHECK_CANDIDATE_MISMATCH'));
   const accepted=await call(f.engine,'record_review',{review:asPrimary(d,[primaryCheck(d)])});
   assert.equal(accepted.state,'TECHNICALLY_ACCEPTED');
+  assert.equal(accepted.worktreeClosure.state,'pending');
+  assert.equal(accepted.worktreeClosure.unmanaged[0].path,fs.realpathSync.native(extra));
   const pending=await call(f.engine,'request_human_review');
   const decision={decision:'accepted',candidateDigest:d.candidateDigest,approvalPhrase:pending.humanAcceptancePhrase,userMessageRef:nativeRef};
   await assert.rejects(call(f.engine,'record_human_decision',decision),hasCode('USER_APPROVAL_NOT_OBSERVED'));
   f.evidence.add(pending.humanAcceptancePhrase);
   const end=await call(f.engine,'record_human_decision',decision);
   assert.equal(end.state,'HUMAN_ACCEPTED');
+  assert.equal(end.worktreeClosure.state,'pending');
   assert.equal(end.task.humanDecision.candidateDigest,d.candidateDigest);
 });
 
