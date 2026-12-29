@@ -2,7 +2,7 @@
 
 HAES Core is a local engineering workflow for Codex and Claude Code. It distributes standalone role tools for native sessions, with an optional managed router integration that adds enforceable workflow checks where native evidence is supported.
 
-[HAES Core 1.5.0 downloads](https://github.com/diecollao/haes-core/releases/tag/v1.5.0) · [Install guide](docs/INSTALL.md) · [Compatibility](docs/COMPATIBILITY.md) · [Knowledge index](docs/INDEX.md)
+[HAES Core 1.6.0 downloads](https://github.com/dcc-ollao/haes-core/releases/tag/v1.6.0) · [Install guide](docs/INSTALL.md) · [Compatibility](docs/COMPATIBILITY.md) · [Knowledge index](docs/INDEX.md)
 
 ## Quick Start
 
@@ -12,7 +12,7 @@ Install Python 3.11 or newer, Node.js 22.13 or newer, and Git. Download the ZIP 
 python -B -m haes_cli setup
 ```
 
-The release also provides a local npm tarball. After verifying its checksum, run `npx --yes ./haes-core-1.5.0.tgz setup` from the directory containing the tarball. To install from source, run `python -B build_package.py`, then `node bin/haes.cjs setup`.
+The release also provides a local npm tarball. After verifying its checksum, run `npx --yes ./haes-core-1.6.0.tgz setup` from the directory containing the tarball. To install from source, run `python -B build_package.py`, then `node bin/haes.cjs setup`.
 
 New installs default to Native mode. The setup wizard detects installed runtimes and offers a runtime, global or repository scope, and a configurable role profile. It displays the complete plan for final confirmation before writing files. Use explicit settings for CI:
 

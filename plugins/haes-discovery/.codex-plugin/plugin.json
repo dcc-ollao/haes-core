@@ -4,7 +4,7 @@
   "description": "Find HAES Core setup, runtime support, and lifecycle commands.",
   "author": {
     "name": "Diego Collao",
-    "url": "https://github.com/diecollao"
+    "url": "https://github.com/dcc-ollao"
   },
   "license": "MIT",
   "skills": "./skills/",

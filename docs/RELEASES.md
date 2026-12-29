@@ -4,11 +4,11 @@ HAES Core uses semantic versions and the existing deterministic ZIP builder. Sou
 
 ## 1.6.0
 
-HAES Managed can use one explicit Codex request to initialize or update multiple repositories in scope. Each repository write verifies its own reviewed plan against the current checkout and binds the operation to observed user-message evidence. Creating a knowledge index and other repository maintenance retain their explicit approval workflows.
+HAES Managed can use one explicit Codex request to initialize or update multiple repositories in scope. Each repository write verifies its own reviewed plan against the current checkout and binds the operation to observed user-message evidence. Creating a knowledge index and other repository maintenance retain their explicit approval workflows. [HAES Core 1.6.0](https://github.com/dcc-ollao/haes-core/releases/tag/v1.6.0)
 
 ## 1.5.0
 
-Version 1.5.0 makes Native the default for new installations and retains the existing router in opt-in Managed mode. Existing Managed installations keep that mode unless explicitly switched. Preferences, historical evidence and repository knowledge are retained through explicit mode changes. GitHub Releases carries the ZIP, local npm tarball and SHA-256 checksums. [HAES Core 1.5.0](https://github.com/diecollao/haes-core/releases/tag/v1.5.0)
+Version 1.5.0 makes Native the default for new installations and retains the existing router in opt-in Managed mode. Existing Managed installations keep that mode unless explicitly switched. Preferences, historical evidence and repository knowledge are retained through explicit mode changes. GitHub Releases carries the ZIP, local npm tarball and SHA-256 checksums. [HAES Core 1.5.0](https://github.com/dcc-ollao/haes-core/releases/tag/v1.5.0)
 
 Validate the exact intended source revision.
 

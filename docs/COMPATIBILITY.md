@@ -36,7 +36,7 @@ Claude's native permission rules, model access, organization controls, tool trus
 
 The standalone worktree helper inspects Git remotes, refs, ancestry, managed paths and local metadata. Apply requires an operator-provided `--inactive` confirmation and the fingerprint of the inspected plan. It does not force removal. It cannot independently establish that every process is inactive on all platforms, and it stops on ambiguous or changed evidence. Codex managed worktree activity checks remain tied to their existing runtime integration.
 
-The CI workflow runs the package and local protocol checks on Windows, Ubuntu and macOS. See the release page for the checks recorded for 1.5.0. Authenticated model quality, latency and cost comparisons remain open. [HAES Core 1.5.0 release evidence](https://github.com/diecollao/haes-core/releases/tag/v1.5.0)
+The CI workflow runs the package and local protocol checks on Windows, Ubuntu and macOS. See the release page for the checks recorded for 1.5.0. Authenticated model quality, latency and cost comparisons remain open. [HAES Core 1.5.0 release evidence](https://github.com/dcc-ollao/haes-core/releases/tag/v1.5.0)
 
 ## Configuration boundary
 
