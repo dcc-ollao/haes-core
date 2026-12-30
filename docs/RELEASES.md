@@ -34,7 +34,7 @@ Local Windows checks exercised Native setup without a registered router, mode ch
 
 1. Complete tests and native checks for the precise release candidate. Confirm the default Native mode, existing Managed mode retention, both explicit mode switches, same-version configuration, older-version update and rollback paths. Confirm that switching modes preserves role preferences and repository adoption records.
 2. Build from the reviewed full source commit with `python -B build_package.py --source-commit FULL_COMMIT_SHA`. Inspect the ZIP manifest and contents, SHA256SUMS, license and bundled dependency notices. Scan the source and archive for machine data and secrets.
-3. Verify required hosted CI on that commit. Record the actual matrix result and keep native runtime observations separate from platform CI.
+3. Verify required hosted CI on that commit. If a documentation-only change skipped CI, run **Core checks** manually on the candidate branch and confirm the run used the exact release SHA. Record the actual matrix result and keep native runtime observations separate from platform CI.
 4. Publish the versioned Git tag and ZIP only under existing release authorization. Publish npm and update Codex and Claude marketplace indexes only with their separately authorized validation and target checks.
 5. After npm publication, verify `npm view haes-core version`, inspect the published tarball and run `npx haes-core@latest setup` in disposable runtime homes. Only then document online npx as the supported entry point.
 

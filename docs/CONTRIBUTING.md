@@ -13,6 +13,8 @@ python -B -m unittest discover -s tests -p test_release_scan.py -v
 python -B tools/test_package.py
 ```
 
+Core checks skip pushes to `main` and pull requests that change only root Markdown files, `docs/`, `router/README.md` or `router/docs/`. Markdown in the runtime payload, plugins and test fixtures still triggers the full suite. For documentation-only contributions, check links and run the local scans below.
+
 Use a disposable Codex home and Git fixture. Where the native Codex executable is installed, the adoption probe tests the App Server loader and MCP using an empty home. Hosted CI uses the offline suite and the real local MCP transport. It leaves authenticated model probes to authorized local runs. The platform matrix covers Windows, Linux and macOS. Worktree cleanup retains ambiguous cases when the required platform activity probe is unavailable.
 
 The router tests include the repository CLI lifecycle, synthetic release upgrades, and local native approval evidence. To exercise ordinary requests with authenticated native Codex, prepare an isolated installed `CODEX_HOME` and run `node tests/native-repository-adoption.mjs --run --case=init`. Run each additional case in its own synthetic fixture. The probe never copies credentials or writes global settings.
