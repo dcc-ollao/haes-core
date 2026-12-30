@@ -1,8 +1,27 @@
 # HAES Core
 
-HAES Core is a local engineering workflow for Codex and Claude Code. It distributes standalone role tools for native sessions, with an optional managed router integration that adds enforceable workflow checks where native evidence is supported.
+HAES Core helps Codex and Claude Code divide a change into focused work, review the result and report what was checked. It runs locally. Start with **Native** to use your runtime’s own agents, or choose **Managed** for additional workflow checks on supported runtimes.
 
-[HAES Core 1.5.0 downloads](https://github.com/diecollao/haes-core/releases/tag/v1.5.0) · [Install guide](docs/INSTALL.md) · [Compatibility](docs/COMPATIBILITY.md) · [Knowledge index](docs/INDEX.md)
+[Download 1.6.0](https://github.com/dcc-ollao/haes-core/releases/tag/v1.6.0) · [Install guide](docs/INSTALL.md) · [Compatibility](docs/COMPATIBILITY.md) · [Knowledge index](docs/INDEX.md)
+
+## How a change moves through HAES
+
+For a change that touches an API and its client, the lead can give each worker a separate set of files. The reviewer then checks the two sides together. If the client expects a field the API never sends, the lead sends the finding back for correction before delivery.
+
+```mermaid
+flowchart TD
+    P["Principal defines acceptance criteria"] --> L["Lead checks the repository and divides the work"]
+    L --> A["Worker updates the API"]
+    L --> B["Worker updates the client"]
+    A --> I["Lead integrates and runs checks"]
+    B --> I
+    I --> R{"Does the combined change pass review?"}
+    R -->|No| F["Lead coordinates a fix"]
+    F --> I
+    R -->|Yes| V["Principal verifies the candidate and evidence"]
+```
+
+This example follows the [shared workflow](payload/shared/workflow.md). The runtime determines which roles can run separately. A small edit can stay in one session.
 
 ## Quick Start
 
@@ -12,7 +31,7 @@ Install Python 3.11 or newer, Node.js 22.13 or newer, and Git. Download the ZIP 
 python -B -m haes_cli setup
 ```
 
-The release also provides a local npm tarball. After verifying its checksum, run `npx --yes ./haes-core-1.5.0.tgz setup` from the directory containing the tarball. To install from source, run `python -B build_package.py`, then `node bin/haes.cjs setup`.
+The release also provides a local npm tarball. After verifying its checksum, run `npx --yes ./haes-core-1.6.0.tgz setup` from the directory containing the tarball. To install from source, run `python -B build_package.py`, then `node bin/haes.cjs setup`.
 
 New installs default to Native mode. The setup wizard detects installed runtimes and offers a runtime, global or repository scope, and a configurable role profile. It displays the complete plan for final confirmation before writing files. Use explicit settings for CI:
 
@@ -21,6 +40,14 @@ python -B -m haes_cli setup --runtime codex --mode native --scope global --profi
 python -B -m haes_cli setup --runtime claude --mode native --scope repository --root PATH_TO_REPOSITORY --profile balanced --yes --json
 python -B -m haes_cli setup --runtime both --mode managed --scope global --profile quality --discover --yes
 ```
+
+### Verify the installation
+
+Run `node bin/haes.cjs status --json` from the extracted package or `haes status --json` if the launcher is on your path. Check the version, mode and runtime before starting a fresh session.
+
+![HAES 1.6.0 status for Codex in Native mode with verified runtime integrity and no router access](docs/readme/native.png)
+
+*Selected fields from an isolated Codex installation. In Native mode, `routerAccess.codex` is `none` by design. The integrity check covers installed tooling. It does not test model access.*
 
 ## Choose a mode
 
@@ -82,5 +109,7 @@ haes uninstall --yes
 Installation, reconfiguration and removal use versioned ownership records and a local transaction journal. A changed managed resource is reported for review. HAES does not delete task history, repository knowledge or unrelated runtime configuration.
 
 ## Current evidence
+
+Version 1.6.0 adds [multi-repository adoption](docs/ADOPTION.md) for explicit requests in Managed Codex. Each repository still has its own reviewed plan.
 
 The 1.5.0 Native smoke checks exercised the Codex App Server and Claude Code 2.1.337 on Windows. Both loaded isolated Native installations with no task-router registration. The release page records hosted CI separately. Authenticated workflows, nested delegation, and live model quality, latency and context measurements remain unverified. [Release evidence](docs/RELEASES.md)
