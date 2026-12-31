@@ -5,14 +5,14 @@
   "description": "Find HAES Core setup and distribution guidance.",
   "owner": {
     "name": "Diego Collao",
-    "url": "https://github.com/diecollao"
+    "url": "https://github.com/dcc-ollao"
   },
   "plugins": [
     {
       "name": "haes-discovery",
       "source": {
         "source": "github",
-        "repo": "diecollao/haes-core",
+        "repo": "dcc-ollao/haes-core",
         "ref": "main",
         "path": "plugins/haes-discovery"
       },

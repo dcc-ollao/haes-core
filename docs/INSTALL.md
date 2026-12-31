@@ -4,7 +4,7 @@
 
 The shared CLI requires Python 3.11 or newer, Node.js 22.13 or newer, and Git. Codex and Claude Code provide their own model access, permissions and native execution.
 
-Download the versioned ZIP or npm tarball and `SHA256SUMS` from GitHub Releases. Verify the checksum for the file you downloaded. [HAES Core 1.5.0](https://github.com/diecollao/haes-core/releases/tag/v1.5.0)
+Download the versioned ZIP or npm tarball and `SHA256SUMS` from GitHub Releases. Verify the checksum for the file you downloaded. [HAES Core 1.6.0](https://github.com/dcc-ollao/haes-core/releases/tag/v1.6.0)
 
 From an extracted release ZIP, use the shared Python CLI.
 
@@ -13,7 +13,7 @@ python -B -m haes_cli --help
 python -B -m haes_cli setup
 ```
 
-To launch the downloaded npm tarball, run `npx --yes ./haes-core-1.5.0.tgz setup`. This uses the local file. To install from a source checkout, run `python -B build_package.py` and then `node bin/haes.cjs setup`.
+To launch the downloaded npm tarball, run `npx --yes ./haes-core-1.6.0.tgz setup`. This uses the local file. To install from a source checkout, run `python -B build_package.py` and then `node bin/haes.cjs setup`.
 
 The interactive wizard detects installed runtimes and offers Codex, Claude Code or both, an installation scope, an initial role profile, and Native or Managed mode. It shows the exact plan and asks for final confirmation before applying. Use `--dry-run --json` to inspect without writes or `--yes` to apply the declared choices non-interactively. For CI, provide all choices and `--yes`; `--json` returns the plan/result as structured data.
 
