@@ -1,9 +1,21 @@
 name: Core checks
 
 on:
+  workflow_dispatch:
+  # Markdown under payload/, plugins/ and test fixtures is executable input.
   push:
     branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'router/README.md'
+      - 'router/docs/**'
   pull_request:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'router/README.md'
+      - 'router/docs/**'
 
 permissions:
   contents: read
